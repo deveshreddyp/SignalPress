@@ -54,6 +54,11 @@ class MainActivity : ComponentActivity() {
  private var count=0
  private var custom=false
  private var starting=false
+ private var opened=false
+ private var checking=false
+ private var gate=SessionGate()
+ private var hasStarted=false
+ private var checkJob:Job?=null
  private var provider:ProcessCameraProvider?=null
  private var analysis:ImageAnalysis?=null
  private val worker=Executors.newSingleThreadExecutor()
@@ -82,7 +87,7 @@ class MainActivity : ComponentActivity() {
  private fun call(code:String){ if(!isDestroyed) web.evaluateJavascript(code,null) }
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
-  custom=intent.getBooleanExtra("custom",false)
+  custom=false
   mark("Studio loaded")
   SmartSpectraSdk.shared.config.enableTelemetry=false
   val original=Thread.getDefaultUncaughtExceptionHandler()
@@ -116,6 +121,17 @@ class MainActivity : ComponentActivity() {
    domStorageEnabled=false
   }
   web.webViewClient=object:WebViewClient(){
+   override fun onPageFinished(view:WebView,url:String){
+    if(!opened && url=="file:///android_asset/index.html"){
+     opened=true
+     if(savedInstanceState==null && intent.getBooleanExtra("setup",false)){
+      lifecycleScope.launch {
+       stopping?.join()
+       if(lifecycle.currentState==Lifecycle.State.RESUMED && !isFinishing)prompt()
+      }
+     }
+    }
+   }
    override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest)=true
   }
   web.addJavascriptInterface(Bridge(),"Phone")
@@ -124,11 +140,11 @@ class MainActivity : ComponentActivity() {
  private fun prompt(){
   if(stopping?.isActive==true){toast("Finishing the last session. Please try again in a moment.");return}
 
-  if(active||starting||isFinishing||needsSetup||dialogOpen)return
+  if(active||starting||checking||isFinishing||needsSetup||dialogOpen)return
   mark("C1 · consent")
   dialogOpen=true
-  AlertDialog.Builder(this).setTitle("1 / 3   Camera permission")
-   .setMessage("Adults only. Sit alone. I agree to SmartSpectra processing my front camera for tilt control. SDK setup uses network services. Optional telemetry is disabled before measurement. No face footage or microphone audio is saved. The optional recorder saves art, tilt and choices. Camera access starts only after the last step.")
+  AlertDialog.Builder(this).setTitle("1 / 2   Camera permission")
+   .setMessage("Adults only. Sit alone. By continuing, you agree to Presage using your front camera for tilt control. Setup needs internet. The app saves no face video or audio. The optional recording shows your art and tilt. Tap Allow setup to continue.")
    .setNegativeButton("Cancel",null)
    .setPositiveButton("Allow setup"){_,_->
     try{
@@ -161,10 +177,10 @@ class MainActivity : ComponentActivity() {
    isSaveEnabled=false
    imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or android.view.inputmethod.EditorInfo.IME_ACTION_DONE
   }
-  val d=AlertDialog.Builder(this).setTitle("2 / 3   Enter your key")
-   .setMessage("SDK loaded. Camera off. Paste only your Presage key. The next step checks the text locally.")
+  val d=AlertDialog.Builder(this).setTitle("2 / 2   Enter your key")
+   .setMessage("${if(custom)"Backup camera" else "Front camera"} · Paste your Presage API key, then tap Start camera. Keep your face centered and still.")
    .setView(field).setNeutralButton("Paste key",null).setNegativeButton("Cancel",null)
-   .setPositiveButton("Continue",null).create()
+   .setPositiveButton("Start camera",null).create()
   d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
   dialogOpen=true
   d.setOnDismissListener{dialogOpen=false}
@@ -180,24 +196,36 @@ class MainActivity : ComponentActivity() {
     return@setOnClickListener
    }
    d.dismiss()
-   web.post{
-    if(isFinishing||isDestroyed||lifecycle.currentState!=Lifecycle.State.RESUMED)return@post
-    mark("K2 · awaiting final confirmation")
-    dialogOpen=true
-    AlertDialog.Builder(this).setTitle("3 / 3   Ready to start")
-     .setMessage("Camera permission granted. Key format checked locally. Start to authenticate with Presage and begin live tracking.")
-     .setNegativeButton("Cancel",null)
-     .setPositiveButton("Start camera"){_,_->
-      web.postDelayed({
-       if(!isDestroyed && !isFinishing && lifecycle.currentState==Lifecycle.State.RESUMED)begin(key)
-      },300)
-     }.setOnDismissListener{dialogOpen=false}.show()
-   }
+   web.postDelayed({
+    if(!isDestroyed && !isFinishing && lifecycle.currentState==Lifecycle.State.RESUMED)begin(key)
+   },250)
   }
+ }
+ private fun state(s:SmartSpectraSdk)=s.processingStatus.value?.name?:"UNKNOWN"
+ private fun diagnostics(s:SmartSpectraSdk)=
+  (if(custom)"CameraX" else "SDK camera")+" · "+state(s)+(if(custom)" · "+gate.acceptedCount()+" frames accepted" else "")
+ private fun statusFailure(s:SmartSpectraSdk,token:Int){
+  web.postDelayed({
+   if(active && token==generation && state(s)!="RUNNING"){
+    val code=s.error.value?.code?.name?:"INVALID_STATE"
+    failure("S6",code)
+   }
+  },350)
  }
  private fun reset(){ref=null;count=0;first=0}
  private fun hint(s:String){call("signalHint("+JSONObject.quote(s)+")")}
  private fun bind(s:SmartSpectraSdk){
+  s.processingStatus.observe(this){status->
+   if(!active || status==null)return@observe
+   when(status){
+    ProcessingStatus.STARTING -> hint("Starting Presage…")
+    ProcessingStatus.RUNNING -> {
+     if(!received)hint("Face forward and stay still for calibration")
+    }
+    ProcessingStatus.ERROR,ProcessingStatus.IDLE,ProcessingStatus.STOPPING ->
+     if(hasStarted||status==ProcessingStatus.ERROR)statusFailure(s,generation)
+   }
+  }
   s.validationStatus.observe(this){status->
    if(!active)return@observe
    val code=status?.code?.name ?: return@observe
@@ -208,7 +236,7 @@ class MainActivity : ComponentActivity() {
    if(active && error!=null)failure("E1",error.code.name)
   }
   s.metrics.observe(this){m->
-   if(!active||!ready)return@observe
+   if(!active||!ready||!gate.maySend(state(s),true))return@observe
    val f=m?.face?.landmarksList?.lastOrNull()?:return@observe
    if(!received){received=true;mark("L1 · receiving landmarks")}
    val now=android.os.SystemClock.elapsedRealtime()
@@ -235,20 +263,21 @@ class MainActivity : ComponentActivity() {
    call("signalAngle($deg,$now,${pts.size})")
   }
  }
- private fun failure(where:String,code:String){
-  val other=if(custom)"SDK camera" else "CameraX"
+ private fun failure(where:String,code:String,detail:String=""){
   val advice=when(code){
    "AUTHENTICATION_FAILED" -> "Check that you copied the complete Presage API key."
    "CREDIT_EXHAUSTED" -> "Check your remaining Presage credits."
    "METRIC_NOT_AUTHORIZED" -> "Check face landmark access on your Presage account."
    "NETWORK_ERROR","SERVER_ERROR" -> "Check the internet connection and retry."
-   "TIMESTAMP_GAP","NON_MONOTONIC_TIMESTAMP","INVALID_STATE" -> "Start a fresh session. If it repeats, try $other."
+   "TIMESTAMP_GAP","NON_MONOTONIC_TIMESTAMP" -> "The frame timing was interrupted. Restart the camera."
+   "INVALID_STATE" -> if(custom)"The backup camera stopped. Tap Use camera to start a new session." else "Presage stopped. Tap Check phone to test the front camera and account."
    "SUSTAINED_LOW_FRAME_RATE" -> "Close other camera apps and try again in good light."
    "INPUT_UNAVAILABLE" -> "Close other camera apps and check camera permission."
    "CONFIGURATION_FAILED" -> "Check your Presage configuration."
-   else -> "Try $other."
+   else -> if(custom)"Tap Use camera to restart." else "Tap Check phone for more information."
   }
-  fail("$where · $code · $advice")
+  val context=sensor?.let{diagnostics(it)}?:""
+  fail("$advice\n\n$where · $code$detail\n$context",code !in setOf("AUTHENTICATION_FAILED","METRIC_NOT_AUTHORIZED","CREDIT_EXHAUSTED","NETWORK_ERROR","SERVER_ERROR"))
  }
  // CameraX supplies RGBA. Preserve capture time and apply its orientation once.
  private fun submit(input:CustomInput, frame:ImageProxy, us:Long):FrameSubmissionResult {
@@ -261,36 +290,120 @@ class MainActivity : ComponentActivity() {
    finally{if(upright!==pixels)upright.recycle()}
   }finally{pixels.recycle()}
  }
+ private suspend fun prepareProvider():ProcessCameraProvider=suspendCancellableCoroutine { waiting->
+  val future=ProcessCameraProvider.getInstance(this)
+  future.addListener({if(waiting.isActive)waiting.resumeWith(runCatching{future.get()})},mainExecutor)
+ }
+ private fun requestCheck(){
+  if(active||checking||starting||dialogOpen||isFinishing)return
+  if(checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED){
+   toast("Allow camera permission first.");return
+  }
+  val s=sensor?:return
+  dialogOpen=true
+  AlertDialog.Builder(this).setTitle("Check this phone?")
+   .setMessage("Presage will briefly use your front camera, internet and the current key to check compatibility. Sit alone. No trial will be recorded. You can cancel at any time.")
+   .setNegativeButton("Cancel",null)
+   .setPositiveButton("Run check"){_,_-> web.post{
+    if(!active&&!checking&&!isFinishing&&lifecycle.currentState==Lifecycle.State.RESUMED)runCheck(s)
+   }}.setOnDismissListener{dialogOpen=false}.show()
+ }
+ private fun runCheck(s:SmartSpectraSdk){
+  checking=true
+  val progress=AlertDialog.Builder(this).setTitle("Checking phone")
+   .setMessage("Keep your face centered. Allow up to a minute.")
+   .setNegativeButton("Cancel"){_,_->checkJob?.cancel()}
+   .setOnCancelListener{checkJob?.cancel()}.show()
+  val cleanup=stopping
+  val job=lifecycleScope.launch(start=CoroutineStart.LAZY){
+   var resultTitle="Check incomplete"
+   var next="Please try again on a stable connection."
+   try{
+    cleanup?.join()
+    ensureActive()
+    mark("D1 · checking phone")
+    s.config.enableTelemetry=false
+    s.config.requestedMetrics=listOf(MetricType.FACE_LANDMARKS)
+    s.useCamera(CameraSelection.Front)
+    val check=withTimeout(60000){s.checkDeviceReadiness()}
+    ensureActive()
+    resultTitle="Phone check · "+check.verdict.name
+    mark("D2 · "+check.verdict.name)
+    val key=s.config.apiKey.orEmpty()
+    val original=check.reason.orEmpty()
+    val text=if(key.isEmpty())original else original.replace(key,"[hidden]")
+    next=text.replace(Regex("""[A-Za-z0-9_./+=-]{25,}"""),"[hidden]").take(400)
+    if(next.isBlank())next="Return to the studio to start a new session."
+   }catch(e:TimeoutCancellationException){next="The phone check timed out. Check the connection and try again."}
+   catch(e:CancellationException){return@launch}
+   catch(e:SmartSpectraException){next=e.error.code.name}
+   catch(e:Exception){next="Check failed · "+e.javaClass.simpleName}
+   finally{
+    checking=false
+    if(!isDestroyed)progress.dismiss()
+   }
+   if(isActive&&!isDestroyed&&!isFinishing&&lifecycle.currentState==Lifecycle.State.RESUMED){
+    dialogOpen=true
+    AlertDialog.Builder(this@MainActivity).setTitle(resultTitle).setMessage(next)
+     .setPositiveButton("Close",null).setOnDismissListener{dialogOpen=false}.show()
+   }
+  }
+  checkJob=job
+  job.start()
+  if(job.isActive)stopping=lifecycleScope.launch(NonCancellable){cleanup?.join();job.join()}
+ }
  private fun begin(key:String){
-  if(active||isFinishing||starting)return
+  if(active||isFinishing||starting||checking||stopping?.isActive==true)return
   starting=true
   val token=++generation
-  try{
-   val s=checkNotNull(sensor)
-   mark("K3 · applying SDK key")
-   if(s.config.apiKey!=key)s.config.apiKey=key
-   mark("S2 · selecting input")
-   val input=if(custom)s.useCustomInput() else {s.useCamera(CameraSelection.Front);null}
-   active=true;ready=true;received=false;reset();last=-1
-   web.keepScreenOn=true;call(if(custom)"connected('CameraX')" else "connected('SDK camera')")
-   limit=lifecycleScope.launch{
-    delay(45000)
-    if(active && !received)hint("No landmarks yet · face the light or switch camera mode")
-    delay(255000);if(active)fail("T1 · Five-minute limit reached")
+  val runGate=SessionGate()
+  gate=runGate
+  hasStarted=false
+  active=true;ready=true;received=false;reset();last=-1
+  web.keepScreenOn=true;call(if(custom)"connected('CameraX')" else "connected('SDK camera')")
+  limit=lifecycleScope.launch{
+   delay(25000)
+   if(active && !received)hint("Sit in good light and face the camera")
+   delay(35000)
+   if(active && !received){
+    fail("T3 · No face points arrived in 60 seconds. Face the light and try again.",true)
+    return@launch
    }
-   session=lifecycleScope.launch{
-    try{
-     mark("S3 · starting engine")
-     withTimeout(35000){s.start()}
-     ensureActive()
-     if(token!=generation||!active)return@launch
-     if(input!=null){
-      mark("X1 · opening front camera")
-      val future=ProcessCameraProvider.getInstance(this@MainActivity)
-      future.addListener({
-       if(active && generation==token){
-        try{
-         val engine=future.get()
+   delay(240000);if(active)fail("T1 · Five-minute limit reached")
+  }
+  session=lifecycleScope.launch(start=CoroutineStart.LAZY){
+   try{
+    val s=checkNotNull(sensor)
+    val engine=if(custom){
+     mark("X1 · preparing front camera")
+     withTimeout(12000){prepareProvider()}
+    }else null
+    ensureActive()
+    if(!active||token!=generation)return@launch
+    mark("K3 · applying SDK key")
+    if(s.config.apiKey!=key)s.config.apiKey=key
+    mark("S2 · selecting input")
+    val input=if(custom)s.useCustomInput() else {s.useCamera(CameraSelection.Front);null}
+    mark("S3 · starting engine")
+    hint("Starting Presage…")
+    withTimeout(35000){s.start()}
+    ensureActive()
+    if(token!=generation||!active)return@launch
+    hasStarted=true
+    withTimeout(4000){
+     while(state(s)!="RUNNING"){
+      if(state(s)=="ERROR" || state(s)=="STOPPING"){
+       failure("S4",s.error.value?.code?.name?:"INVALID_STATE")
+       return@withTimeout
+      }
+      delay(40)
+     }
+    }
+    ensureActive()
+    if(token!=generation||!active)return@launch
+    runGate.started()
+    mark("S4 · running · waiting for landmarks")
+    if(input!=null && engine!=null){
          provider=engine
          val resolution=ResolutionSelector.Builder().setResolutionStrategy(
           ResolutionStrategy(android.util.Size(640,480),ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
@@ -302,88 +415,104 @@ class MainActivity : ComponentActivity() {
           .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
           .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
          analysis=useCase
-         val gate=FrameGate()
+         val frames=FrameGate()
          var halted=false
-         fun reject(code:String){
-          if(gate.skip(code)){
+         fun reject(code:String,message:String?=null){
+          if(frames.skip(code)){
            web.post{if(active&&token==generation)hint("Frame skipped · $code")}
           }else{
            halted=true
-           web.post{if(active&&token==generation)failure("X3",code)}
+           val detail=if(code=="INVALID_STATE")" · "+SessionGate.classify(message) else ""
+           web.postDelayed({
+            if(active&&token==generation){
+             val specific=s.error.value?.code?.name
+             failure("X3",specific?:code,detail)
+            }
+           },if(code=="INVALID_STATE")350L else 0L)
           }
          }
          useCase.setAnalyzer(worker){frame->
           try{
-           if(!halted&&generation==token){
+           if(!halted&&runGate.maySend(state(s),generation==token)){
             val ns=frame.imageInfo.timestamp
             val us=if(ns<0)-1L else ns/1000L
-            when(gate.check(us)){
+            when(frames.check(us)){
              FrameGate.Decision.DROP -> Unit
              FrameGate.Decision.RESTART -> reject("TIMESTAMP_GAP")
              FrameGate.Decision.SEND -> {
+              if(!runGate.maySend(state(s),generation==token))return@setAnalyzer
               when(val result=submit(input,frame,us)){
-               FrameSubmissionResult.Accepted -> gate.accepted()
-               is FrameSubmissionResult.Rejected -> reject(result.error.code.name)
+               FrameSubmissionResult.Accepted -> {frames.accepted();runGate.accepted()}
+               is FrameSubmissionResult.Rejected -> reject(result.error.code.name,result.error.message)
               }
              }
             }
            }
-          }catch(e:SmartSpectraException){reject(e.error.code.name)}
+          }catch(e:SmartSpectraException){reject(e.error.code.name,e.error.message)}
           catch(e:Exception){reject("FRAME_CONVERSION_FAILED")}
           finally{frame.close()}
          }
          engine.bindToLifecycle(this@MainActivity,CameraSelector.DEFAULT_FRONT_CAMERA,useCase)
          mark("X2 · camera streaming")
-        }catch(e:Throwable){fail("X2 · "+e.javaClass.simpleName+" · Try SDK camera.")}
-       }
-      },mainExecutor)
-     }else if(!received)mark("S4 · waiting for landmarks")
-    }catch(e:TimeoutCancellationException){if(active)fail("T2 · Startup timed out. Check internet and retry.")}
-    catch(e:CancellationException){if(active && generation==token)fail("S5 · Startup interrupted.")}
-    catch(e:SmartSpectraException){if(active && generation==token)failure("S3",e.error.code.name)}
-    catch(e:Throwable){if(active && generation==token)fail("S3 · "+e.javaClass.simpleName+" · Try the other mode.")}
-   }
-  }catch(e:SmartSpectraException){failure("S2",e.error.code.name)}
-  catch(e:Throwable){fail(stage+" · "+e.javaClass.simpleName)}
-  finally{starting=false}
+    }
+   }catch(e:TimeoutCancellationException){
+    if(active && generation==token){
+     if(hasStarted)sensor?.let{failure("S4",it.error.value?.code?.name?:"INVALID_STATE")}
+     else fail("T2 · Startup timed out. Check your internet and try again.",true)
+    }
+   }catch(e:CancellationException){if(active&&generation==token)fail("S5 · Startup interrupted.")}
+   catch(e:SmartSpectraException){if(active&&generation==token)failure(if(hasStarted)"X2" else "S3",e.error.code.name)}
+   catch(e:Throwable){if(active&&generation==token)fail(stage+" · "+e.javaClass.simpleName,true)}
+   finally{if(token==generation)starting=false}
+  }
+  session?.start()
  }
- private fun fail(msg:String){
+ private fun fail(msg:String,showCheck:Boolean=false){
+  val backup=custom
   end();mark(msg)
-  val other=if(custom)"SDK camera" else "CameraX"
-  val offer=msg.contains(other)
-  call("failed("+JSONObject.quote(msg)+","+JSONObject.quote(if(offer)other else "")+")")
+  val diagnostic=showCheck && !backup && sensor!=null
+  val alternate=if(diagnostic)"backup camera" else ""
+  custom=false
+  call("failed("+JSONObject.quote(msg)+","+JSONObject.quote(alternate)+","+diagnostic+")")
  }
  private fun end(){
   if(!active)return
-  active=false;generation++;web.keepScreenOn=false;limit?.cancel();session?.cancel();reset()
+  val previous=session
+  gate.close()
+  active=false;starting=false;hasStarted=false;generation++;web.keepScreenOn=false;limit?.cancel();previous?.cancel();reset()
   analysis?.let{a->runCatching{a.clearAnalyzer();provider?.unbind(a)}}
   analysis=null;provider=null
   stopping=lifecycleScope.launch(NonCancellable){
+   previous?.join()
    if(!worker.isShutdown){
     val drained=CompletableDeferred<Unit>()
     worker.execute{drained.complete(Unit)}
-    withTimeoutOrNull(1500){drained.await()}
+    drained.await()
    }
-   runCatching{sensor?.stop()}
+   sensor?.let{s->
+    if(state(s) in setOf("STARTING","RUNNING","STOPPING"))runCatching{s.stop()}
+    runCatching{s.reset()}
+   }
   }
   mark("Camera stopped")
   call("disconnected()")
  }
- override fun onPause(){end();super.onPause()}
+ override fun onPause(){checkJob?.cancel();end();super.onPause()}
 
  override fun onDestroy(){needsSetup=false;end();worker.shutdown();web.removeJavascriptInterface("Phone");web.destroy();super.onDestroy()}
  private fun toast(s:String){runOnUiThread{Toast.makeText(this,s,Toast.LENGTH_LONG).show()}}
  inner class Bridge {
   @JavascriptInterface fun switchCamera(){runOnUiThread{
    if(!active&&!starting&&!dialogOpen&&!isFinishing){
-    custom=!custom
+    custom=true
     lifecycleScope.launch{
      stopping?.join()
      if(lifecycle.currentState==Lifecycle.State.RESUMED && !active)prompt()
     }
    }
   }}
-  @JavascriptInterface fun request(){runOnUiThread{prompt()}}
+  @JavascriptInterface fun request(){runOnUiThread{if(!active&&!checking&&!dialogOpen){custom=false;prompt()}}}
+  @JavascriptInterface fun checkPhone(){runOnUiThread{requestCheck()}}
   @JavascriptInterface fun halt(){runOnUiThread{end()}}
   @JavascriptInterface fun zero(){runOnUiThread{reset()}}
   private var stream:OutputStream?=null

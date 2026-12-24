@@ -20,17 +20,23 @@ class LaunchActivity: Activity(){
   fun label(msg:String,size:Float)=TextView(this).apply{
    text=msg;textSize=size;setTextColor(Color.rgb(18,52,58));setPadding(0,16,0,22);box.addView(this)
   }
-  label("SIGNAL PRESS     /     1.3",15f)
-  label("Choose your camera",31f)
-  label("Opening the studio loads Presage SmartSpectra. The camera stays off until you give permission and tap Start camera. Use SDK camera first. CameraX is available if you need a second option.",17f)
-  fun action(title:String,custom:Boolean){
+  label("SIGNAL PRESS     /     1.4",15f)
+  label("Make a postcard with a head tilt",29f)
+  label("Prop your phone upright at eye level. Have your Presage API key ready. You can start recording once the tilt angle moves.",17f)
+  fun action(title:String,setup:Boolean){
    box.addView(Button(this).apply{
     text=title;isAllCaps=false;textSize=17f
-    setOnClickListener{runCatching{filesDir.resolve("stage").writeText("S0 · loading studio and SDK")};startActivity(Intent(this@LaunchActivity,MainActivity::class.java).putExtra("custom",custom))}
+    if(setup){setBackgroundColor(Color.rgb(18,52,58));setTextColor(Color.WHITE)}
+    setOnClickListener{
+     isEnabled=false
+     runCatching{filesDir.resolve("stage").writeText("S0 · loading studio and SDK")}
+     startActivity(Intent(this@LaunchActivity,MainActivity::class.java).putExtra("setup",setup))
+     postDelayed({isEnabled=true},600)
+    }
    })
   }
-  action("Open studio · SDK camera",false)
-  action("Open studio · CameraX",true)
+  action("Set up camera",true)
+  action("Practice without camera",false)
   last=label("",15f)
   last.setTextIsSelectable(true)
   setContentView(ScrollView(this).apply{isFillViewport=true;addView(box)})
@@ -49,6 +55,6 @@ class LaunchActivity: Activity(){
    }
   }.getOrDefault("") else ""
   last.text=if(stage.isEmpty()) "No camera or microphone is active here." else
-    "Last step — $stage\n$exit\n\nIf the studio closed unexpectedly, try the other mode. Share only this step if you need help."
+    "Last step — $stage\n$exit\n\nIf the studio closed unexpectedly, share this last step. Keep your API key private."
  }
 }

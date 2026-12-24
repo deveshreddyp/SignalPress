@@ -159,11 +159,15 @@ function disconnected(){
  document.body.classList.remove('live');syncRecord()
  $('mode').textContent='Practice · Camera off';$('camera').textContent='Use camera';$('label').textContent='Switch input';$('drop').disabled=false
 }
-function failed(msg,other=''){
+function failed(msg,other='',check=false){
  disconnected()
  if($('modal').open)$('modal').close()
- modal('<h2>Camera off</h2><p id="reason"></p><button id="alternate" class="dark" hidden></button>')
+ modal('<h2>Camera off</h2><p id="reason"></p><button id="checkPhone" class="dark" hidden>Check phone</button> <button id="alternate" hidden></button>')
  $('reason').textContent=msg
+ if(check){
+  $('checkPhone').hidden=false
+  $('checkPhone').onclick=()=>{$('modal').close();Phone.checkPhone()}
+ }
  if(other){
   $('alternate').textContent='Try '+other
   $('alternate').hidden=false
