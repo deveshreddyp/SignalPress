@@ -20,13 +20,13 @@ class LaunchActivity: Activity(){
   fun label(msg:String,size:Float)=TextView(this).apply{
    text=msg;textSize=size;setTextColor(Color.rgb(18,52,58));setPadding(0,16,0,22);box.addView(this)
   }
-  label("SIGNAL PRESS     /     1.1",15f)
+  label("SIGNAL PRESS     /     1.2",15f)
   label("Choose your camera",31f)
-  label("Try CameraX first. Both options use your front camera and Presage SmartSpectra. Tap Use camera inside the studio to give consent.",17f)
+  label("Opening the studio loads Presage SmartSpectra. The camera stays off until you give permission and tap Start camera. Try CameraX first.",17f)
   fun action(title:String,custom:Boolean){
    box.addView(Button(this).apply{
     text=title;isAllCaps=false;textSize=17f
-    setOnClickListener{startActivity(Intent(this@LaunchActivity,MainActivity::class.java).putExtra("custom",custom))}
+    setOnClickListener{runCatching{filesDir.resolve("stage").writeText("S0 · loading studio and SDK")};startActivity(Intent(this@LaunchActivity,MainActivity::class.java).putExtra("custom",custom))}
    })
   }
   action("Open studio · CameraX",true)
@@ -37,8 +37,18 @@ class LaunchActivity: Activity(){
  }
  override fun onResume(){
   super.onResume()
-  val stage=runCatching{filesDir.resolve("stage").readText().take(150)}.getOrDefault("")
+  val stage=runCatching{filesDir.resolve("stage").readText().take(215)}.getOrDefault("")
+  val exit=if(android.os.Build.VERSION.SDK_INT>=30)runCatching{
+   val previous=getSystemService(android.app.ActivityManager::class.java).getHistoricalProcessExitReasons(packageName,0,6).firstOrNull{it.processName==packageName}
+   when(previous?.reason){
+    android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Last studio exit · native crash"
+    android.app.ApplicationExitInfo.REASON_CRASH -> "Last studio exit · Android exception"
+    android.app.ApplicationExitInfo.REASON_ANR -> "Last studio exit · unresponsive"
+    android.app.ApplicationExitInfo.REASON_LOW_MEMORY -> "Last studio exit · low memory"
+    else -> ""
+   }
+  }.getOrDefault("") else ""
   last.text=if(stage.isEmpty()) "No camera or microphone is active here." else
-    "Last step — $stage\n\nIf the studio closed unexpectedly, try the other mode. Share only this step if you need help."
+    "Last step — $stage\n$exit\n\nIf the studio closed unexpectedly, try the other mode. Share only this step if you need help."
  }
 }

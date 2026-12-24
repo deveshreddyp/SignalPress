@@ -30,10 +30,12 @@ import androidx.lifecycle.Lifecycle
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
+ companion object {private var handlerInstalled=false}
  private lateinit var web: WebView
  private var sensor: SmartSpectraSdk?=null
  private var active=false
- private var pending:String?=null
+ private var needsSetup=false
+ private var dialogOpen=false
  private var ready=true
  private var limit:Job?=null
  private var session:Job?=null
@@ -56,21 +58,37 @@ class MainActivity : ComponentActivity() {
   runCatching{filesDir.resolve("stage").writeText("$mode · $text")}
  }
  private val permission=registerForActivityResult(ActivityResultContracts.RequestPermission()){allowed->
-  if(allowed) resumeStart() else {pending=null;mark("P1 · permission denied");call("failed('P1 · Allow Camera in Android app permissions.')")}
+  if(allowed){needsSetup=true;setupIfReady()}
+  else {needsSetup=false;fail("P1 · Allow Camera in Android app permissions.")}
  }
- private fun resumeStart(){
-  if(pending==null||starting)return
+ private fun setupIfReady(){
+  if(!needsSetup)return
   web.postDelayed({
-   if(!isDestroyed && !isFinishing && !active && !starting && lifecycle.currentState==Lifecycle.State.RESUMED){
-    pending?.let{key->pending=null;begin(key)}
+   if(needsSetup && !isDestroyed && !isFinishing && lifecycle.currentState==Lifecycle.State.RESUMED){
+    needsSetup=false
+    prepareSdk()
    }
-  },300)
+  },350)
  }
- override fun onResume(){super.onResume();resumeStart()}
+ override fun onResume(){super.onResume();setupIfReady()}
  private fun call(code:String){ if(!isDestroyed) web.evaluateJavascript(code,null) }
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
   mark("Studio loaded")
+  SmartSpectraSdk.shared.config.enableTelemetry=false
+  val original=Thread.getDefaultUncaughtExceptionHandler()
+  if(original!=null && !handlerInstalled){
+   handlerInstalled=true
+   val record=filesDir.resolve("stage")
+   Thread.setDefaultUncaughtExceptionHandler{thread,err->
+    runCatching{
+     val root=err.cause?:err
+     val frame=root.stackTrace.firstOrNull()
+     record.appendText(" · "+root.javaClass.simpleName+" at "+frame?.className?.substringAfterLast('.')+"."+frame?.methodName)
+    }
+    original.uncaughtException(thread,err)
+   }
+  }
   web=WebView(this)
   setContentView(web)
   ViewCompat.setOnApplyWindowInsetsListener(web){v,w->
@@ -91,30 +109,76 @@ class MainActivity : ComponentActivity() {
   web.loadUrl("file:///android_asset/index.html")
  }
  private fun prompt(){
-  if(active||starting||isFinishing||pending!=null)return
-  if(stopping?.isActive==true){toast("Please wait for the previous camera session to close.");return}
+  if(active||starting||isFinishing||needsSetup||dialogOpen)return
+  if(stopping?.isActive==true){toast("Wait for the previous camera session to close.");return}
   mark("C1 · consent")
+  dialogOpen=true
+  AlertDialog.Builder(this).setTitle("1 / 3   Camera permission")
+   .setMessage("Adults only. Sit alone. I agree to SmartSpectra processing my front camera for tilt control. SDK setup uses network services. Optional telemetry is disabled before measurement. No face footage or microphone audio is saved. The optional recorder saves art, tilt and choices. Camera access starts only after the last step.")
+   .setNegativeButton("Cancel",null)
+   .setPositiveButton("Allow setup"){_,_->
+    try{
+     mark("P0 · camera permission")
+     if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED){
+      needsSetup=true;setupIfReady()
+     }else permission.launch(Manifest.permission.CAMERA)
+    }catch(t:Throwable){needsSetup=false;fail("P2 · Cannot request camera permission.")}
+   }.setOnDismissListener{dialogOpen=false}.show()
+ }
+ private fun prepareSdk(){
+  try{
+   mark("S1 · Presage Android initializer")
+   val instance=SmartSpectraSdk.shared
+   mark("S1b · configuring landmarks")
+   instance.config.enableTelemetry=false
+   instance.config.imageOutputEnabled=false
+   instance.config.requestedMetrics=listOf(MetricType.FACE_LANDMARKS)
+   if(sensor==null){sensor=instance;bind(instance)}
+   keyPrompt()
+  }catch(t:Throwable){fail(stage+" · "+(t.cause?:t).javaClass.simpleName)}
+ }
+ private fun keyPrompt(){
+  mark("K1 · waiting for key")
   val field=EditText(this).apply{
    hint="Presage API key"
    inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+   setSingleLine(true)
    importantForAutofill=View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
    isSaveEnabled=false
+   imeOptions=android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or android.view.inputmethod.EditorInfo.IME_ACTION_DONE
   }
-  val dialog=AlertDialog.Builder(this).setTitle("Use front camera?")
-   .setMessage("Adults only. Sit alone. I agree to SmartSpectra processing my face landmarks for tilt control. The SDK uses the internet for authentication and usage. Optional telemetry is off. No face video or audio is saved. Your key stays in memory. Record trial separately to save the artwork, motion graph and choices. Delete exports from Downloads.")
-   .setView(field).setNegativeButton("Cancel",null).setPositiveButton("Agree and start",null).create()
-  dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-  dialog.show()
-  dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+  val d=AlertDialog.Builder(this).setTitle("2 / 3   Enter your key")
+   .setMessage("SDK loaded. Camera off. Paste only your Presage key. The next step checks the text locally.")
+   .setView(field).setNeutralButton("Paste key",null).setNegativeButton("Cancel",null)
+   .setPositiveButton("Continue",null).create()
+  d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+  dialogOpen=true
+  d.setOnDismissListener{dialogOpen=false}
+  d.show()
+  d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener{
+   val clip=runCatching{getSystemService(android.content.ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text}.getOrNull()
+   if(clip.isNullOrBlank())field.error="Copy your key first" else field.setText(clip.toString().trim())
+  }
+  d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
    val key=field.text.toString().trim()
-   if(key.isBlank()){field.error="Enter your own SDK key";return@setOnClickListener}
-   try{
-    pending=key
-    field.text.clear();dialog.dismiss()
-    mark("P0 · requesting camera permission")
-    if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)resumeStart()
-    else permission.launch(Manifest.permission.CAMERA)
-   }catch(t:Throwable){pending=null;fail("P2 · Permission prompt unavailable. Allow Camera in Settings.")}
+   if(key.isBlank()||key.any{it.isWhitespace()||it.isISOControl()}||key.startsWith("https://")){
+    field.error="Paste just the key without spaces or links"
+    return@setOnClickListener
+   }
+   d.dismiss()
+   web.post{
+    if(isFinishing||isDestroyed||lifecycle.currentState!=Lifecycle.State.RESUMED)return@post
+    mark("K2 · awaiting final confirmation")
+    dialogOpen=true
+    AlertDialog.Builder(this).setTitle("3 / 3   Ready to start")
+     .setMessage("Camera permission granted. Key format checked locally. Start to authenticate with Presage and begin live tracking.")
+     .setNegativeButton("Cancel",null)
+     .setPositiveButton("Start camera"){_,_->
+      web.postDelayed({
+       if(!isDestroyed && !isFinishing && lifecycle.currentState==Lifecycle.State.RESUMED)begin(key)
+      },300)
+     }.setOnDismissListener{dialogOpen=false}.show()
+   }
   }
  }
  private fun reset(){ref=null;count=0;first=0}
@@ -162,12 +226,9 @@ class MainActivity : ComponentActivity() {
   starting=true
   val token=++generation
   try{
-   mark("S1 · loading SmartSpectra")
-   val s=sensor?.also{if(it.config.apiKey!=key)it.config.apiKey=key}
-    ?:SmartSpectraSdk.initialize(applicationContext,SmartSpectraConfig().apply{
-     enableTelemetry=false;imageOutputEnabled=false;apiKey=key
-     requestedMetrics=listOf(MetricType.FACE_LANDMARKS)
-    }).also{sensor=it;bind(it)}
+   val s=checkNotNull(sensor)
+   mark("K3 · applying SDK key")
+   if(s.config.apiKey!=key)s.config.apiKey=key
    mark("S2 · selecting input")
    val input=if(custom)s.useCustomInput() else {s.useCamera(CameraSelection.Front);null}
    active=true;ready=true;received=false;reset();last=-1
@@ -229,7 +290,7 @@ class MainActivity : ComponentActivity() {
  }
  override fun onPause(){end();super.onPause()}
 
- override fun onDestroy(){pending=null;end();worker.shutdown();web.removeJavascriptInterface("Phone");web.destroy();super.onDestroy()}
+ override fun onDestroy(){needsSetup=false;end();worker.shutdown();web.removeJavascriptInterface("Phone");web.destroy();super.onDestroy()}
  private fun toast(s:String){runOnUiThread{Toast.makeText(this,s,Toast.LENGTH_LONG).show()}}
  inner class Bridge {
   @JavascriptInterface fun request(){runOnUiThread{prompt()}}
