@@ -1,0 +1,23 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Signal Press • The hands-free postcard studio</title><link rel="stylesheet" href="style.css"></head>
+<body><header><div class="brand"><span class="logo" aria-hidden="true">✳</span> Signal Press</div><div class="tools"><button id="how">Help</button><button id="camera" class="dark">Use camera</button></div></header>
+<main><div class="bar"><div class="tabs"><button id="free" aria-pressed="true">Studio</button><button id="game" aria-pressed="false">Print challenge</button></div><span id="mode">Practice · Camera off</span></div>
+<section id="trial" hidden><button id="record" class="dark">Record trial</button> <span id="takeInfo" role="status">New challenge · saves art and tilt only · 2 min</span> <a id="clip" download="SignalPress-live.webm" hidden>Save video</a> <a id="report" download="SignalPress-trial.json" hidden>Save results</a></section>
+<div id="brief" hidden></div>
+<div class="layout"><section class="poster"><div class="meta"><span id="edition">Proof 01 / 27</span><span id="proof">Studio preview</span></div>
+<div id="paper"></div><div class="foot"><span id="recipe">Hill train / Saffron</span><button id="download">Save PNG ↓</button></div></section>
+<section class="console"><div class="meta"><span id="step">Layer 1 of 3</span><span id="track">● ○ ○</span></div>
+<h1 id="title">Choose a scene</h1><div id="items"></div>
+<div class="meter"><div class="meta"><span id="label">Switch input</span><span id="degree">0°</span></div><div class="rail"><i id="dot"></i></div>
+<div id="tip" role="status">Hold the switch until armed, then release.</div>
+<button id="switch" class="hot">Hold to stamp · Space</button>
+<div class="tools"><button id="pause">Pause scan</button><button id="undo">Undo</button><button id="reset">Start over</button></div></div>
+</section></div>
+<details id="tune"><summary>Adjust controls &amp; inspect signal</summary><div class="settings">
+<label>Scan speed<select id="speed"><option value="1400">Fast · 1.4 s</option><option value="2500" selected>Normal · 2.5 s</option><option value="4000">Slow · 4 s</option><option value="6000">Extra slow · 6 s</option></select></label>
+<label>Tilt to select<select id="degrees"><option value="5">Small · 5°</option><option value="8" selected>Medium · 8°</option><option value="12">Large · 12°</option></select></label>
+<label>Hold duration<select id="duration"><option value="300">0.3 s</option><option value="460" selected>0.46 s</option><option value="800">0.8 s</option></select></label>
+<button id="zero">Recenter</button><button id="drop">Simulate signal loss</button></div>
+<p id="source"></p><p id="stats"></p><ol id="log"></ol></details>
+<p class="privacy">A one-switch print studio · 27 postcards · No sign-in · Leaving the app stops the camera</p></main>
+<dialog id="modal"><div id="details"></div><form method="dialog"><button>Close</button></form></dialog>
+<script src="engine.js"></script><script src="art.js"></script><script src="recorder.js"></script><script src="app.js"></script></body></html>

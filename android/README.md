@@ -1,0 +1,19 @@
+# Signal Press for Android
+
+A phone-only front camera build of the postcard studio. Android 10+ and ARM64. This version uses SmartSpectra Android 3.5.0, with the local WebView rendering art and the single-switch game. It requires no desktop server.
+
+## Getting a live take
+
+1. Use [Presage](https://physiology.presagetech.com/) to get your own key. Keep the key private. Never record it.
+2. Prop your phone upright at eye level in even light and sit alone. Tap Use camera, enter the key in the protected Android dialog, review consent, then allow camera access. Wait for Live and a moving angle. Recenter under Adjust controls if necessary.
+3. Tap Record trial. The order is Backwaters, Mulberry, Wish you were here. Wait for each row to highlight, tilt gently toward either shoulder, hold until Armed, then return to your resting position. Skip any movement that feels uncomfortable. A missed row comes around again.
+4. Hold the completed art on screen for two seconds. Tap Stop recording. Tap Save video and wait for the saved message, then Save results. Check Downloads for .webm and .json. Review the video and check for unrelated private information before sharing. If the phone reports results only, use Android Screen Record after key entry with audio off. Android may interrupt the camera on app switching. Return to the app, verify Live and restart the trial.
+5. Optional second take. While holding a selection briefly turn away before confirming. Show that tracking pauses, then return to center, recalibrate and retry. Report what actually happened.
+
+## Data and limitations
+
+The Android SDK processes front camera frames. The app asks for FACE_LANDMARKS, disables optional telemetry and uses SDK authentication and services over the internet. The key is entered at runtime and is not saved by the app to disk. Use Android Force stop to clear process memory. Landmark geometry stays in memory. Only a relative roll angle, elapsed time, point count and tracking feedback are sent to bundled local UI code. No microphone capture. The opt-in recording is a canvas video of art, prompts and tilt. Trial results include times, settings, selected and target rows, cancellations and tracking interruptions. Downloaded files remain until deleted. No automatic upload. Stop camera, leave the app or wait five minutes to end capture. The recording limit is two minutes. Physical device performance and SDK entitlement must be verified on the target phone.
+
+## Build
+
+Open this directory as a standalone project using JDK 17, Gradle 8.13, Android SDK platform 36.1 and Build Tools 35.0.0. Run gradle assembleDebug for a local developer build. Use a private signing key for release distribution. Never commit credentials. Camera and network access are required for SDK mode. The practice interface works offline.

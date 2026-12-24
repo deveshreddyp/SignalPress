@@ -6,6 +6,10 @@ A postcard studio and three-order print game operated with a single switch. Choo
 
 ![Studio in practice mode](studio.jpg)
 
+## Phone-only edition
+
+[Android source and recording guide](android/README.md) · Android 10+ on ARM64. This edition uses the native SmartSpectra SDK and front camera. The trial recorder exports a video and a results file to Downloads. Physical-device results are pending.
+
 ## Practice
 
 Open index.html in a desktop browser. Wait for the arrow, hold Space with the page or switch focused, then release when armed. You can also press the switch with a pointer or tap rows. P pauses scanning. Try a dropout while holding Space. Watch the pending impression clear. In Studio, scan to the fourth row to undo a layer. In Print challenge, match the listed order. A mismatch allows another try.

@@ -1,0 +1,29 @@
+buildscript {
+ repositories { google { content { includeGroupByRegex 'com[.]android.*'; includeGroupByRegex 'androidx.*'; includeGroup 'com.google.testing.platform' } }; mavenCentral() }
+ dependencies {
+  classpath 'com.android.tools.build:gradle:8.13.2'
+  classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.21'
+ }
+}
+apply plugin:'com.android.application'
+apply plugin:'org.jetbrains.kotlin.android'
+repositories { google { content { includeGroupByRegex 'androidx.*'; includeGroupByRegex 'com[.]google[.]android.*'; includeGroupByRegex 'com[.]android.*' } }; mavenCentral() }
+android {
+ namespace 'studio.signalpress'
+ compileSdk { version = release(36) { minorApiLevel = 1 } }
+ defaultConfig {
+  applicationId 'studio.signalpress'
+  minSdk 29
+  targetSdk 35
+  versionCode 1
+  versionName '1.0'
+  ndk { abiFilters 'arm64-v8a' }
+ }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+ kotlinOptions { jvmTarget='17' }
+}
+dependencies {
+ implementation 'com.presagetech:smartspectra:3.5.0'
+ implementation 'androidx.activity:activity-ktx:1.11.0'
+ implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.10.0'
+}
