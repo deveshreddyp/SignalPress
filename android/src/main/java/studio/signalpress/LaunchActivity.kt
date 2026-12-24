@@ -20,17 +20,17 @@ class LaunchActivity: Activity(){
   fun label(msg:String,size:Float)=TextView(this).apply{
    text=msg;textSize=size;setTextColor(Color.rgb(18,52,58));setPadding(0,16,0,22);box.addView(this)
   }
-  label("SIGNAL PRESS     /     1.2",15f)
+  label("SIGNAL PRESS     /     1.3",15f)
   label("Choose your camera",31f)
-  label("Opening the studio loads Presage SmartSpectra. The camera stays off until you give permission and tap Start camera. Try CameraX first.",17f)
+  label("Opening the studio loads Presage SmartSpectra. The camera stays off until you give permission and tap Start camera. Use SDK camera first. CameraX is available if you need a second option.",17f)
   fun action(title:String,custom:Boolean){
    box.addView(Button(this).apply{
     text=title;isAllCaps=false;textSize=17f
     setOnClickListener{runCatching{filesDir.resolve("stage").writeText("S0 · loading studio and SDK")};startActivity(Intent(this@LaunchActivity,MainActivity::class.java).putExtra("custom",custom))}
    })
   }
-  action("Open studio · CameraX",true)
   action("Open studio · SDK camera",false)
+  action("Open studio · CameraX",true)
   last=label("",15f)
   last.setTextIsSelectable(true)
   setContentView(ScrollView(this).apply{isFillViewport=true;addView(box)})

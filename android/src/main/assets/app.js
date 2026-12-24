@@ -58,7 +58,7 @@ function pick(i,source){
  const layer=picked.length
  if(layer===3){
    if(i===0){download();focusIndex=1;note("PNG requested");clearMotion();render();return}
-   if(i===2){if(goal)start();else undo();return}
+   if(i===2){if(goal){finishTake('Returned to studio');start()}else undo();return}
    if(goal){if(++round===3)score=round=0;start(true)}else start()
    return
  }
@@ -84,9 +84,9 @@ function sample(a,t){
 }
 function lost(reason){
  if(take&&!missing)take.losses++
- if(camera)$('mode').textContent='Camera · Waiting for signal'
+ if(camera)$('mode').textContent=cameraSource+' · Waiting for signal'
  if(!missing&&['holding','armed','returning'].includes(press.state)){cancels++;note('Stamp canceled · signal interrupted')}
- missing=true;phase='lost';press.clear();lastAngle=0;info=reason;cycle=0
+ missing=true;syncRecord();phase='lost';press.clear();lastAngle=0;info=reason;cycle=0
 }
 function tick(t){
  const dt=t-lastTick;lastTick=t
@@ -146,19 +146,37 @@ function modal(html){clearMotion();$('details').innerHTML=html;$('modal').showMo
 $('modal').onclose=()=>clearMotion()
 $('how').onclick=()=>modal('<h2>One switch, three impressions</h2><p>Choose a scene, ink and greeting. The dark arrow moves through the options. Hold the switch on your choice. When it turns green, release. You can also tap any row directly.</p><p>With a camera, keep your head level for a second. Tilt gently toward either shoulder to lock a row. When armed, return to your resting position. If a tilt is uncomfortable, use practice or click instead.</p><p>In Print challenge, match three orders. A mismatch costs a retry, never a life. After printing, choose Save PNG. Tap Record trial when Live appears. Match the order using tilts. Tap Stop recording, then Save video and Save results to Downloads. If unavailable, use Android Screen Record after key entry. Adjust speed, angle and hold under the studio.</p>')
 
+let cameraSource='SDK camera'
+function syncRecord(){
+ const enabled=!!camera&&!missing&&!preparing
+ $('record').disabled=!enabled&&!take
+ $('record').hidden=!camera&&!take
+ $('trial').hidden=!camera&&!take&&!preparing&&$('clip').hidden&&$('report').hidden
+}
 function stop(){if(camera)Phone.halt();disconnected()}
 function disconnected(){
  finishTake('Camera stopped');camera=null;missing=false;clearMotion()
- document.body.classList.remove('live')
+ document.body.classList.remove('live');syncRecord()
  $('mode').textContent='Practice · Camera off';$('camera').textContent='Use camera';$('label').textContent='Switch input';$('drop').disabled=false
 }
-function failed(msg){disconnected();modal('<h2>Camera off</h2><p id="reason"></p>');$('reason').textContent=msg}
-function connected(){
+function failed(msg,other=''){
+ disconnected()
+ if($('modal').open)$('modal').close()
+ modal('<h2>Camera off</h2><p id="reason"></p><button id="alternate" class="dark" hidden></button>')
+ $('reason').textContent=msg
+ if(other){
+  $('alternate').textContent='Try '+other
+  $('alternate').hidden=false
+  $('alternate').onclick=()=>{$('modal').close();Phone.switchCamera()}
+ }
+}
+function connected(source='SDK camera'){
+ cameraSource=source;stamp=0
  camera=true;paused=false;clearMotion();lastReceived=0
  document.body.classList.add('live')
  $('trial').hidden=false;$('camera').textContent='Stop camera';$('drop').disabled=true
  $('label').textContent='SmartSpectra · Tilt'
- render();lost('Starting · rest at center');window.scrollTo(0,0)
+ render();lost('Starting · rest at center');syncRecord();window.scrollTo(0,0)
 }
 function signalHint(msg){if(camera)lost(msg)}
 let stamp=0
@@ -167,7 +185,7 @@ function signalAngle(angle,time,n){
  const now=performance.now()
  if(now-lastReceived>300||time-stamp>240)lost('Signal gap')
  stamp=time;lastReceived=now;missing=false;info=n+' points'
- $('mode').textContent='Live · Presage SmartSpectra'
+ $('mode').textContent='Live · Presage SmartSpectra · '+cameraSource;syncRecord()
  sample(angle,now)
 }
 $('camera').onclick=()=>camera?stop():Phone.request()

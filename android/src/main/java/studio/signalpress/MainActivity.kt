@@ -1,6 +1,12 @@
 package studio.signalpress
 
 import android.Manifest
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.core.view.WindowCompat
 import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.pm.PackageManager
@@ -30,7 +36,10 @@ import androidx.lifecycle.Lifecycle
 import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
- companion object {private var handlerInstalled=false}
+ companion object {
+  private var handlerInstalled=false
+  private var stopping:Job?=null
+ }
  private lateinit var web: WebView
  private var sensor: SmartSpectraSdk?=null
  private var active=false
@@ -43,15 +52,14 @@ class MainActivity : ComponentActivity() {
  private var first=0L
  private var last=-1L
  private var count=0
- private val custom by lazy { intent.getBooleanExtra("custom",true) }
+ private var custom=false
  private var starting=false
- private var stopping:Job?=null
  private var provider:ProcessCameraProvider?=null
  private var analysis:ImageAnalysis?=null
  private val worker=Executors.newSingleThreadExecutor()
  private var stage="Studio"
  private var received=false
- private var generation=0
+ @Volatile private var generation=0
  private fun mark(text:String){
   stage=text
   val mode=if(custom)"CameraX" else "SDK camera"
@@ -74,6 +82,7 @@ class MainActivity : ComponentActivity() {
  private fun call(code:String){ if(!isDestroyed) web.evaluateJavascript(code,null) }
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
+  custom=intent.getBooleanExtra("custom",false)
   mark("Studio loaded")
   SmartSpectraSdk.shared.config.enableTelemetry=false
   val original=Thread.getDefaultUncaughtExceptionHandler()
@@ -90,11 +99,15 @@ class MainActivity : ComponentActivity() {
    }
   }
   web=WebView(this)
-  setContentView(web)
-  ViewCompat.setOnApplyWindowInsetsListener(web){v,w->
+  WindowCompat.setDecorFitsSystemWindows(window,false)
+  val root=FrameLayout(this)
+  root.addView(web,FrameLayout.LayoutParams(-1,-1))
+  setContentView(root)
+  ViewCompat.setOnApplyWindowInsetsListener(root){v,w->
    val i=w.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-   v.setPadding(i.left,i.top,i.right,i.bottom); w
+   v.setPadding(i.left,i.top,i.right,i.bottom); WindowInsetsCompat.CONSUMED
   }
+  ViewCompat.requestApplyInsets(root)
   web.settings.apply{
    javaScriptEnabled=true
    allowFileAccess=false
@@ -109,8 +122,9 @@ class MainActivity : ComponentActivity() {
   web.loadUrl("file:///android_asset/index.html")
  }
  private fun prompt(){
+  if(stopping?.isActive==true){toast("Finishing the last session. Please try again in a moment.");return}
+
   if(active||starting||isFinishing||needsSetup||dialogOpen)return
-  if(stopping?.isActive==true){toast("Wait for the previous camera session to close.");return}
   mark("C1 · consent")
   dialogOpen=true
   AlertDialog.Builder(this).setTitle("1 / 3   Camera permission")
@@ -191,7 +205,7 @@ class MainActivity : ComponentActivity() {
    if(!ready){reset();hint(code.replace('_',' '))}
   }
   s.error.observe(this){error->
-   if(active && error!=null)fail("E1 · "+error.javaClass.simpleName+" · Check key and connection.")
+   if(active && error!=null)failure("E1",error.code.name)
   }
   s.metrics.observe(this){m->
    if(!active||!ready)return@observe
@@ -221,6 +235,32 @@ class MainActivity : ComponentActivity() {
    call("signalAngle($deg,$now,${pts.size})")
   }
  }
+ private fun failure(where:String,code:String){
+  val other=if(custom)"SDK camera" else "CameraX"
+  val advice=when(code){
+   "AUTHENTICATION_FAILED" -> "Check that you copied the complete Presage API key."
+   "CREDIT_EXHAUSTED" -> "Check your remaining Presage credits."
+   "METRIC_NOT_AUTHORIZED" -> "Check face landmark access on your Presage account."
+   "NETWORK_ERROR","SERVER_ERROR" -> "Check the internet connection and retry."
+   "TIMESTAMP_GAP","NON_MONOTONIC_TIMESTAMP","INVALID_STATE" -> "Start a fresh session. If it repeats, try $other."
+   "SUSTAINED_LOW_FRAME_RATE" -> "Close other camera apps and try again in good light."
+   "INPUT_UNAVAILABLE" -> "Close other camera apps and check camera permission."
+   "CONFIGURATION_FAILED" -> "Check your Presage configuration."
+   else -> "Try $other."
+  }
+  fail("$where · $code · $advice")
+ }
+ // CameraX supplies RGBA. Preserve capture time and apply its orientation once.
+ private fun submit(input:CustomInput, frame:ImageProxy, us:Long):FrameSubmissionResult {
+  val pixels=frame.toBitmap()
+  try{
+   val r=frame.imageInfo.rotationDegrees
+   val upright=if(r==0)pixels else Bitmap.createBitmap(pixels,0,0,pixels.width,pixels.height,
+    Matrix().apply{postRotate(r.toFloat())},false)
+   try{return input.sendFrame(upright,us)}
+   finally{if(upright!==pixels)upright.recycle()}
+  }finally{pixels.recycle()}
+ }
  private fun begin(key:String){
   if(active||isFinishing||starting)return
   starting=true
@@ -232,7 +272,7 @@ class MainActivity : ComponentActivity() {
    mark("S2 · selecting input")
    val input=if(custom)s.useCustomInput() else {s.useCamera(CameraSelection.Front);null}
    active=true;ready=true;received=false;reset();last=-1
-   web.keepScreenOn=true;call("connected()")
+   web.keepScreenOn=true;call(if(custom)"connected('CameraX')" else "connected('SDK camera')")
    limit=lifecycleScope.launch{
     delay(45000)
     if(active && !received)hint("No landmarks yet · face the light or switch camera mode")
@@ -252,17 +292,44 @@ class MainActivity : ComponentActivity() {
         try{
          val engine=future.get()
          provider=engine
+         val resolution=ResolutionSelector.Builder().setResolutionStrategy(
+          ResolutionStrategy(android.util.Size(640,480),ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+         ).build()
          val useCase=ImageAnalysis.Builder()
           .setTargetRotation(web.display?.rotation?:0)
-          .setOutputImageRotationEnabled(true)
-          .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+          .setResolutionSelector(resolution)
+          .setOutputImageRotationEnabled(false)
+          .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
           .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
          analysis=useCase
+         val gate=FrameGate()
+         var halted=false
+         fun reject(code:String){
+          if(gate.skip(code)){
+           web.post{if(active&&token==generation)hint("Frame skipped · $code")}
+          }else{
+           halted=true
+           web.post{if(active&&token==generation)failure("X3",code)}
+          }
+         }
          useCase.setAnalyzer(worker){frame->
           try{
-           val result=input.sendFrame(frame)
-           if(result is FrameSubmissionResult.Rejected)web.post{if(active&&token==generation)fail("X3 · Frame rejected. Try SDK camera.")}
-          }catch(e:Throwable){web.post{if(active&&token==generation)fail("X4 · Camera frame error. Try SDK camera.")}}
+           if(!halted&&generation==token){
+            val ns=frame.imageInfo.timestamp
+            val us=if(ns<0)-1L else ns/1000L
+            when(gate.check(us)){
+             FrameGate.Decision.DROP -> Unit
+             FrameGate.Decision.RESTART -> reject("TIMESTAMP_GAP")
+             FrameGate.Decision.SEND -> {
+              when(val result=submit(input,frame,us)){
+               FrameSubmissionResult.Accepted -> gate.accepted()
+               is FrameSubmissionResult.Rejected -> reject(result.error.code.name)
+              }
+             }
+            }
+           }
+          }catch(e:SmartSpectraException){reject(e.error.code.name)}
+          catch(e:Exception){reject("FRAME_CONVERSION_FAILED")}
           finally{frame.close()}
          }
          engine.bindToLifecycle(this@MainActivity,CameraSelector.DEFAULT_FRONT_CAMERA,useCase)
@@ -273,18 +340,32 @@ class MainActivity : ComponentActivity() {
      }else if(!received)mark("S4 · waiting for landmarks")
     }catch(e:TimeoutCancellationException){if(active)fail("T2 · Startup timed out. Check internet and retry.")}
     catch(e:CancellationException){if(active && generation==token)fail("S5 · Startup interrupted.")}
+    catch(e:SmartSpectraException){if(active && generation==token)failure("S3",e.error.code.name)}
     catch(e:Throwable){if(active && generation==token)fail("S3 · "+e.javaClass.simpleName+" · Try the other mode.")}
    }
-  }catch(e:Throwable){fail(stage+" · "+e.javaClass.simpleName)}
+  }catch(e:SmartSpectraException){failure("S2",e.error.code.name)}
+  catch(e:Throwable){fail(stage+" · "+e.javaClass.simpleName)}
   finally{starting=false}
  }
- private fun fail(msg:String){end();mark(msg);call("failed("+JSONObject.quote(msg)+")")}
+ private fun fail(msg:String){
+  end();mark(msg)
+  val other=if(custom)"SDK camera" else "CameraX"
+  val offer=msg.contains(other)
+  call("failed("+JSONObject.quote(msg)+","+JSONObject.quote(if(offer)other else "")+")")
+ }
  private fun end(){
   if(!active)return
   active=false;generation++;web.keepScreenOn=false;limit?.cancel();session?.cancel();reset()
   analysis?.let{a->runCatching{a.clearAnalyzer();provider?.unbind(a)}}
   analysis=null;provider=null
-  stopping=lifecycleScope.launch(NonCancellable){runCatching{sensor?.stop()}}
+  stopping=lifecycleScope.launch(NonCancellable){
+   if(!worker.isShutdown){
+    val drained=CompletableDeferred<Unit>()
+    worker.execute{drained.complete(Unit)}
+    withTimeoutOrNull(1500){drained.await()}
+   }
+   runCatching{sensor?.stop()}
+  }
   mark("Camera stopped")
   call("disconnected()")
  }
@@ -293,6 +374,15 @@ class MainActivity : ComponentActivity() {
  override fun onDestroy(){needsSetup=false;end();worker.shutdown();web.removeJavascriptInterface("Phone");web.destroy();super.onDestroy()}
  private fun toast(s:String){runOnUiThread{Toast.makeText(this,s,Toast.LENGTH_LONG).show()}}
  inner class Bridge {
+  @JavascriptInterface fun switchCamera(){runOnUiThread{
+   if(!active&&!starting&&!dialogOpen&&!isFinishing){
+    custom=!custom
+    lifecycleScope.launch{
+     stopping?.join()
+     if(lifecycle.currentState==Lifecycle.State.RESUMED && !active)prompt()
+    }
+   }
+  }}
   @JavascriptInterface fun request(){runOnUiThread{prompt()}}
   @JavascriptInterface fun halt(){runOnUiThread{end()}}
   @JavascriptInterface fun zero(){runOnUiThread{reset()}}

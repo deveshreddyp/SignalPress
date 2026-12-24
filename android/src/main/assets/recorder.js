@@ -1,6 +1,6 @@
 const byId=id=>document.getElementById(id)
 // A local, purpose-built capture surface. Never request screen, face or audio tracks.
-let take=null
+let take=null,preparing=false
 function traceChoice(source,i){
  if(!take)return
  if(source!=='Camera'){finishTake('Manual input');return}
@@ -11,7 +11,7 @@ function traceChoice(source,i){
 function finishTake(reason){
  const t=take
  if(!t)return
- take=null;clearInterval(t.timer)
+ take=null;preparing=true;syncRecord();clearInterval(t.timer)
  t.reason=reason;t.canceled=cancels-t.previous
  t.duration=Math.round((performance.now()-t.start)/100)/10
  if(t.rec.state!=='inactive')t.rec.stop()
@@ -21,6 +21,7 @@ function finishTake(reason){
 }
 function startTake(){
  if(take){finishTake('Stopped by operator');return}
+ if(preparing)return
  if(!camera||missing||performance.now()-lastReceived>300){
   byId('takeInfo').textContent='Connect a camera and wait for Live before starting.';return
  }
@@ -40,18 +41,19 @@ function startTake(){
   rec={state:'recording',reportOnly:true,stop(){this.state='inactive';setTimeout(()=>this.onstop(),0)}}
  }
  const chunks=[]
- const t=take={stream,rec,start:performance.now(),events:[],previous:cancels,losses:0,
+ const t=take={stream,rec,source:cameraSource,start:performance.now(),events:[],previous:cancels,losses:0,
   settings:{threshold:press.threshold,hold:press.hold,scan:+byId('speed').value}}
  rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
  rec.onerror=()=>finishTake('Recording error')
  rec.onstop=()=>{
-  const report={sdk:'SmartSpectra 3.5.0',mode:'camera challenge',settings:t.settings,seconds:t.duration,
+  const report={sdk:'SmartSpectra 3.5.0',mode:'camera challenge',source:t.source,settings:t.settings,seconds:t.duration,
    reason:t.reason,signalLosses:t.losses,canceled:t.canceled,events:t.events}
   for(const [key,blob] of [['clip',new Blob(chunks,{type:'video/webm'})],['report',new Blob([JSON.stringify(report,null,2)],{type:'application/json'})]]){
    const el=byId(key);
    el.href='#';el.hidden=!blob.size
    el.onclick=e=>{e.preventDefault();saveFile(blob,key==='clip'?'webm':'json')}
   }
+  preparing=false;syncRecord()
   const attempts=t.events.filter(e=>e.correct!==null)
   byId('takeInfo').textContent=(chunks.length?t.reason:'No video · use Screen Record')+' · '+attempts.filter(e=>e.correct).length+' matches in '+attempts.length+' attempts · '+t.losses+' signal losses'
  }
@@ -75,7 +77,7 @@ function startTake(){
   }
   box(0,0,1280,720,'#f6f2e6')
   line('Signal Press',46,63,42,'#122e38','Georgia')
-  line('PRESAGE   /   FACE_LANDMARKS',715,53,19,'#007363')
+  line('PRESAGE   /   FACE_LANDMARKS   /   '+t.source,715,53,17,'#007363')
   box(45,95,630,480,'#fff')
   if(ready)ctx.drawImage(img,52,102,616,464)
   line('ORDER '+(round+1)+'  /  3     ·     '+picked.length+' LAYERS LOCKED',715,117,18)

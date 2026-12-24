@@ -18,3 +18,4 @@ body{overscroll-behavior:none}header,main{padding:6px 10px}.brand{font-size:21px
 .live .tabs,.live .foot,.live #switch{display:none}.live #paper{max-width:min(58vw,26vh)}.live .bar{justify-content:center}.live #mode{font-size:13px}
 .live .meter .tools button{font-size:12px;min-height:36px;padding:6px 9px}
 #takeInfo{margin-left:5px;font-weight:bold;color:#993120}#items button,#switch{touch-action:none}
+#reason{overflow-wrap:anywhere}#trial [hidden]{display:none!important}.live .bar{text-align:center}
