@@ -23,6 +23,11 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 import java.io.OutputStream
 import kotlin.math.*
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.lifecycle.Lifecycle
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
  private lateinit var web: WebView
@@ -36,13 +41,36 @@ class MainActivity : ComponentActivity() {
  private var first=0L
  private var last=-1L
  private var count=0
- private val permission=registerForActivityResult(ActivityResultContracts.RequestPermission()){allowed->
-  val key=pending; pending=null
-  if(allowed && key!=null) begin(key) else call("failed('Camera permission required')")
+ private val custom by lazy { intent.getBooleanExtra("custom",true) }
+ private var starting=false
+ private var stopping:Job?=null
+ private var provider:ProcessCameraProvider?=null
+ private var analysis:ImageAnalysis?=null
+ private val worker=Executors.newSingleThreadExecutor()
+ private var stage="Studio"
+ private var received=false
+ private var generation=0
+ private fun mark(text:String){
+  stage=text
+  val mode=if(custom)"CameraX" else "SDK camera"
+  runCatching{filesDir.resolve("stage").writeText("$mode · $text")}
  }
+ private val permission=registerForActivityResult(ActivityResultContracts.RequestPermission()){allowed->
+  if(allowed) resumeStart() else {pending=null;mark("P1 · permission denied");call("failed('P1 · Allow Camera in Android app permissions.')")}
+ }
+ private fun resumeStart(){
+  if(pending==null||starting)return
+  web.postDelayed({
+   if(!isDestroyed && !isFinishing && !active && !starting && lifecycle.currentState==Lifecycle.State.RESUMED){
+    pending?.let{key->pending=null;begin(key)}
+   }
+  },300)
+ }
+ override fun onResume(){super.onResume();resumeStart()}
  private fun call(code:String){ if(!isDestroyed) web.evaluateJavascript(code,null) }
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
+  mark("Studio loaded")
   web=WebView(this)
   setContentView(web)
   ViewCompat.setOnApplyWindowInsetsListener(web){v,w->
@@ -63,7 +91,9 @@ class MainActivity : ComponentActivity() {
   web.loadUrl("file:///android_asset/index.html")
  }
  private fun prompt(){
-  if(active||isFinishing)return
+  if(active||starting||isFinishing||pending!=null)return
+  if(stopping?.isActive==true){toast("Please wait for the previous camera session to close.");return}
+  mark("C1 · consent")
   val field=EditText(this).apply{
    hint="Presage API key"
    inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -78,9 +108,13 @@ class MainActivity : ComponentActivity() {
   dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
    val key=field.text.toString().trim()
    if(key.isBlank()){field.error="Enter your own SDK key";return@setOnClickListener}
-   field.text.clear(); dialog.dismiss()
-   if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)begin(key)
-   else{pending=key;permission.launch(Manifest.permission.CAMERA)}
+   try{
+    pending=key
+    field.text.clear();dialog.dismiss()
+    mark("P0 · requesting camera permission")
+    if(checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED)resumeStart()
+    else permission.launch(Manifest.permission.CAMERA)
+   }catch(t:Throwable){pending=null;fail("P2 · Permission prompt unavailable. Allow Camera in Settings.")}
   }
  }
  private fun reset(){ref=null;count=0;first=0}
@@ -93,11 +127,12 @@ class MainActivity : ComponentActivity() {
    if(!ready){reset();hint(code.replace('_',' '))}
   }
   s.error.observe(this){error->
-   if(active && error!=null)fail("SDK error. Check your key, camera and internet.")
+   if(active && error!=null)fail("E1 · "+error.javaClass.simpleName+" · Check key and connection.")
   }
   s.metrics.observe(this){m->
    if(!active||!ready)return@observe
    val f=m?.face?.landmarksList?.lastOrNull()?:return@observe
+   if(!received){received=true;mark("L1 · receiving landmarks")}
    val now=android.os.SystemClock.elapsedRealtime()
    if(f.timestamp>0 && f.timestamp<=last)return@observe
    last=f.timestamp
@@ -123,32 +158,78 @@ class MainActivity : ComponentActivity() {
   }
  }
  private fun begin(key:String){
-  if(active||isFinishing)return
+  if(active||isFinishing||starting)return
+  starting=true
+  val token=++generation
   try{
-   val s=sensor?:SmartSpectraSdk.initialize(applicationContext,SmartSpectraConfig().apply{
-    enableTelemetry=false; imageOutputEnabled=false; apiKey=key
-    requestedMetrics=listOf(MetricType.FACE_LANDMARKS)
-   }).also{sensor=it;bind(it)}
-   s.config.apiKey=key
-   s.useCamera(CameraSelection.Front)
-   active=true;ready=true;reset();last=-1
-   web.keepScreenOn=true
-   call("connected()")
-   limit=lifecycleScope.launch{delay(300000);fail("Five-minute limit reached")}
-   session=lifecycleScope.launch{
-    try{s.start()}catch(e:CancellationException){throw e}catch(e:Exception){fail("Unable to start. Check SDK key and camera access.")}
+   mark("S1 · loading SmartSpectra")
+   val s=sensor?.also{if(it.config.apiKey!=key)it.config.apiKey=key}
+    ?:SmartSpectraSdk.initialize(applicationContext,SmartSpectraConfig().apply{
+     enableTelemetry=false;imageOutputEnabled=false;apiKey=key
+     requestedMetrics=listOf(MetricType.FACE_LANDMARKS)
+    }).also{sensor=it;bind(it)}
+   mark("S2 · selecting input")
+   val input=if(custom)s.useCustomInput() else {s.useCamera(CameraSelection.Front);null}
+   active=true;ready=true;received=false;reset();last=-1
+   web.keepScreenOn=true;call("connected()")
+   limit=lifecycleScope.launch{
+    delay(45000)
+    if(active && !received)hint("No landmarks yet · face the light or switch camera mode")
+    delay(255000);if(active)fail("T1 · Five-minute limit reached")
    }
-  }catch(e:Throwable){fail("SmartSpectra unavailable. Check phone compatibility and key.")}
+   session=lifecycleScope.launch{
+    try{
+     mark("S3 · starting engine")
+     withTimeout(35000){s.start()}
+     ensureActive()
+     if(token!=generation||!active)return@launch
+     if(input!=null){
+      mark("X1 · opening front camera")
+      val future=ProcessCameraProvider.getInstance(this@MainActivity)
+      future.addListener({
+       if(active && generation==token){
+        try{
+         val engine=future.get()
+         provider=engine
+         val useCase=ImageAnalysis.Builder()
+          .setTargetRotation(web.display?.rotation?:0)
+          .setOutputImageRotationEnabled(true)
+          .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+          .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
+         analysis=useCase
+         useCase.setAnalyzer(worker){frame->
+          try{
+           val result=input.sendFrame(frame)
+           if(result is FrameSubmissionResult.Rejected)web.post{if(active&&token==generation)fail("X3 · Frame rejected. Try SDK camera.")}
+          }catch(e:Throwable){web.post{if(active&&token==generation)fail("X4 · Camera frame error. Try SDK camera.")}}
+          finally{frame.close()}
+         }
+         engine.bindToLifecycle(this@MainActivity,CameraSelector.DEFAULT_FRONT_CAMERA,useCase)
+         mark("X2 · camera streaming")
+        }catch(e:Throwable){fail("X2 · "+e.javaClass.simpleName+" · Try SDK camera.")}
+       }
+      },mainExecutor)
+     }else if(!received)mark("S4 · waiting for landmarks")
+    }catch(e:TimeoutCancellationException){if(active)fail("T2 · Startup timed out. Check internet and retry.")}
+    catch(e:CancellationException){if(active && generation==token)fail("S5 · Startup interrupted.")}
+    catch(e:Throwable){if(active && generation==token)fail("S3 · "+e.javaClass.simpleName+" · Try the other mode.")}
+   }
+  }catch(e:Throwable){fail(stage+" · "+e.javaClass.simpleName)}
+  finally{starting=false}
  }
- private fun fail(msg:String){end();call("failed("+JSONObject.quote(msg)+")")}
+ private fun fail(msg:String){end();mark(msg);call("failed("+JSONObject.quote(msg)+")")}
  private fun end(){
   if(!active)return
-  active=false;web.keepScreenOn=false;limit?.cancel();session?.cancel();reset()
-  lifecycleScope.launch(NonCancellable){runCatching{sensor?.stop()}}
+  active=false;generation++;web.keepScreenOn=false;limit?.cancel();session?.cancel();reset()
+  analysis?.let{a->runCatching{a.clearAnalyzer();provider?.unbind(a)}}
+  analysis=null;provider=null
+  stopping=lifecycleScope.launch(NonCancellable){runCatching{sensor?.stop()}}
+  mark("Camera stopped")
   call("disconnected()")
  }
  override fun onPause(){end();super.onPause()}
- override fun onDestroy(){pending=null;end();web.removeJavascriptInterface("Phone");web.destroy();super.onDestroy()}
+
+ override fun onDestroy(){pending=null;end();worker.shutdown();web.removeJavascriptInterface("Phone");web.destroy();super.onDestroy()}
  private fun toast(s:String){runOnUiThread{Toast.makeText(this,s,Toast.LENGTH_LONG).show()}}
  inner class Bridge {
   @JavascriptInterface fun request(){runOnUiThread{prompt()}}

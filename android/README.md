@@ -2,6 +2,14 @@
 
 A phone-only front camera build of the postcard studio. Android 10+ and ARM64. This version uses SmartSpectra Android 3.5.0, with the local WebView rendering art and the single-switch game. It requires no desktop server.
 
+## Version 1.1 camera startup
+
+Open **Signal Press 1.1**. Choose **Open studio · CameraX** first. CameraX sends front-camera frames to the SmartSpectra custom input on a worker thread. The **SDK camera** option uses the SDK’s built-in capture path. Both wait for Android to return to the foreground after a camera permission prompt. Only one path is active at a time.
+
+If the studio closes, reopen the app and note the last step before retrying. The separate launcher reads a small, overwritten local status file. It contains a mode, a startup stage and sometimes an exception class. No key, frames or raw error messages are saved there. Clear app data or uninstall to remove this file. P codes describe permissions, S codes describe the SDK, X codes describe CameraX and L1 marks receipt of landmarks. A step indicates where processing reached and cannot by itself diagnose the cause of a crash.
+
+This test package has a separate application ID (studio.signalpress.trial2) so you can keep the original installed. No Play Store release is intended.
+
 ## Getting a live take
 
 1. Use [Presage](https://physiology.presagetech.com/) to get your own key. Keep the key private. Never record it.
