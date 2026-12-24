@@ -152,13 +152,13 @@ function stop(){
  if(camera)camera.abort();camera=null;missing=false;clearMotion()
  $('mode').textContent='Practice · Camera off';$('camera').textContent='Use camera';$('label').textContent='Switch input';$('drop').disabled=false;note('Camera stopped')
 }
-async function live(){
+async function live(device){
  $('trial').hidden=false
  const id=camera=new AbortController()
  clearMotion();lost('Starting camera · hold still');paused=false;render()
  $('mode').textContent='Camera · Waiting for signal';$('camera').textContent='Stop camera';$('label').textContent='SmartSpectra · Tilt';$('drop').disabled=true
  try{
-  const res=await fetch('/camera',{...options(),signal:id.signal})
+  const res=await fetch('/camera',{...options(),headers:{...options().headers,'X-Device':device},signal:id.signal})
   if(!res.ok)throw Error(await res.text())
   const reader=res.body.pipeThrough(new TextDecoderStream()).getReader()
   let carry='',lastStamp=0
@@ -187,9 +187,27 @@ async function live(){
 $('camera').onclick=()=>{
  if(camera){stop();return}
  if(!local){modal('<h2>Practice edition</h2><p>Camera mode needs the local SmartSpectra server in the source package. Run npm ci, set your own SDK key in .env, then npm start. This preview never opens your webcam.</p>');return}
- modal('<h2>Before the press starts</h2><p>Adults only. Sit alone. SmartSpectra opens the default camera and extracts face landmarks locally. The app uses a temporary reference and tilt angle. Optional trial recording saves artwork, tilt and choices only. Delete downloaded files to remove them. Optional telemetry is off. Presage services handle authentication, resource downloads and usage. No medical assessment or identification.</p><p>Stop with Esc or Stop camera. Hiding the tab stops capture. Downloads contain only postcard art. <a href="https://smartspectra.presagetech.com/docs/telemetry-and-privacy/" target="_blank" rel="noreferrer">SDK privacy</a></p><label><input id="consent" type="checkbox"> I agree to camera use and SDK processing.</label><br><button id="go" class="dark" disabled>Start camera</button>')
+ modal('<h2>Before the press starts</h2><p>Adults only. Sit alone. SmartSpectra opens the selected camera and extracts face landmarks locally. The app uses a temporary reference and tilt angle. Optional trial recording saves artwork, tilt and choices only. Delete downloaded files to remove them. Optional telemetry is off. Presage services handle authentication, resource downloads and usage. No medical assessment or identification.</p><p>Stop with Esc or Stop camera. Hiding the tab stops capture. PNG exports contain only postcard art. <a href="https://smartspectra.presagetech.com/docs/telemetry-and-privacy/" target="_blank" rel="noreferrer">SDK privacy</a></p><p><label>Video source <select id="device" style="max-width:100%"><option value="">System default</option></select></label> <button id="devices">List cameras</button></p><p id="deviceStatus" role="status">For a linked Android phone, list cameras and choose your phone.</p><label><input id="consent" type="checkbox"> I agree to camera use and SDK processing.</label><br><button id="go" class="dark" disabled>Start camera</button>')
+ const device=$('device'),list=$('devices'),status=$('deviceStatus'),agree=$('consent'),go=$('go')
+ const resetConsent=()=>{agree.checked=false;go.disabled=true}
+ device.onchange=resetConsent
+ list.onclick=async()=>{
+  resetConsent();list.disabled=agree.disabled=device.disabled=true
+  status.textContent='Checking available devices…'
+  try{
+   const response=await fetch('/devices',options())
+   if(!response.ok)throw Error()
+   const rows=await response.json()
+   device.replaceChildren(new Option('Choose a camera','',true,true))
+   device.options[0].disabled=true
+   rows.forEach(row=>device.add(new Option(row.label,row.key)))
+   status.textContent=rows.length?'Select your camera, then confirm consent.':'No camera detected. Connect your phone, then list cameras again.'
+   device.onchange=()=>{resetConsent();agree.disabled=!device.value}
+  }catch{status.textContent='Device list unavailable. Reconnect and retry.'}
+  finally{list.disabled=device.disabled=false;agree.disabled=!device.value}
+ }
  $('consent').onchange=()=>$('go').disabled=!$('consent').checked
- $('go').onclick=()=>{if(!$('consent').checked)return;$('modal').close();live()}
+ $('go').onclick=()=>{if(!$('consent').checked)return;$('modal').close();live(device.value)}
 }
 window.addEventListener('pagehide',()=>{if(camera)stop()})
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&camera)stop()})

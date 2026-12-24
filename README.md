@@ -31,6 +31,10 @@ Run npm test to reproduce six tests, including artificial packets serialized wit
 
 A second suite covers 72 combinations of frame rate, dwell, angle and direction with smooth ramps and jitter. A third interrupts a pending gesture at 21 different offsets. Run all tests with npm test.
 
+## Use a phone as the webcam
+
+On Windows 11, pair your Android phone with Link to Windows. Under Settings → Bluetooth & devices → Mobile devices → Manage devices, enable **Use as connected camera**. Grant camera access on the phone. Close other camera apps. Run the studio on the PC, click **Use camera → List cameras**, choose the linked phone by name, then confirm consent. Accept the connection on the phone if prompted. The SDK must enumerate the device. A missing phone may require a USB webcam mode supported by your phone or a different camera. Changing devices requires renewed consent. The browser sends your choice only to the local server. Device labels are excluded from the exported report.
+
 ## Record a real trial
 
 Use a desktop Chromium browser. Read the consent prompt, enable the camera and wait for Live. Select **Record trial**. This resets the print challenge and starts a 120-second local recording of the rendered card, live tilt graph, choices and prompts. There is no face, microphone or desktop capture. Follow the order **Backwaters → Mulberry → Wish you were here**. Choose Next order by tilting if you want to continue. Use **Stop recording** while the completed print is visible. Save both video and results before closing the tab. Press Esc to stop the webcam.

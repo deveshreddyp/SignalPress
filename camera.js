@@ -17,7 +17,11 @@ process.on('message',m=>{if(m==='stop')stop();if(m==='zero')sensor.reset()})
 process.on('SIGTERM',stop)
 try{
   if(!process.env.SMARTSPECTRA_API_KEY)throw Error('key')
-  if(!SmartSpectraSDK.availableCameras().length)throw Error('camera')
+  const devices=SmartSpectraSDK.availableCameras()
+  if(!devices.length)throw Error('camera')
+  const key=process.env.SIGNALPRESS_DEVICE
+  const selected=key&&devices.find(d=>Buffer.from(d.id).toString('base64url')===key)
+  if(key&&!selected)throw Error('device')
   sdk=new SmartSpectraSDK({apiKey:process.env.SMARTSPECTRA_API_KEY,
     requestedMetrics:[MetricType.FACE_LANDMARKS],enableTelemetry:false,
     enableAccumulatedOutput:false,logLevel:SmartSpectraLogLevel.kNone})
@@ -34,6 +38,6 @@ try{
     if(status!==0&&status!==7)return
     try{const out=sensor.packet(buf,t);if(out)emit(out)}catch{fail('Could not decode landmarks')}
   })
-  sdk.useCamera(CameraSelection.default)
+  sdk.useCamera(selected?CameraSelection.byId(selected.id):CameraSelection.default)
   sdk.start()
-}catch(e){fail(e.message==='key'?'Set SMARTSPECTRA_API_KEY in .env and restart':e.message==='camera'?'No camera detected':'Unable to open camera. Check permissions and SDK key.')}
+}catch(e){fail(e.message==='key'?'Set SMARTSPECTRA_API_KEY in .env and restart':e.message==='device'?'Selected camera disconnected. Reconnect and refresh the list.':e.message==='camera'?'No camera detected':'Unable to open camera. Check permissions and SDK key.')}

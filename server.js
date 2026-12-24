@@ -12,12 +12,20 @@ const server=http.createServer((req,res)=>{
     res.setHeader('Content-Type',kind+'; charset=utf-8');return finish(200,fs.readFileSync(__dirname+'/'+name))
   }
   if(req.method!=='POST'||req.headers.origin!==origin||req.headers['x-signalpress']!=='consent')return finish(403)
+  if(req.url==='/devices'){
+    if(active)return finish(409)
+    try{
+      const devices=require('@smartspectra/node-sdk').SmartSpectraSDK.availableCameras()
+      res.setHeader('Content-Type','application/json')
+      return finish(200,JSON.stringify(devices.map(({id,name},i)=>({key:Buffer.from(id).toString('base64url'),label:name||'Camera '+(i+1)}))))
+    }catch{return finish(503)}
+  }
   if(req.url==='/zero'){if(active?.connected)active.send('zero');return finish(204)}
   if(req.url!=='/camera')return finish(404)
   if(active)return finish(409,'A camera session is already active')
   if(!process.env.SMARTSPECTRA_API_KEY)return finish(400,'Missing key · set SMARTSPECTRA_API_KEY in .env and restart')
   res.writeHead(200,{'Content-Type':'application/x-ndjson'});res.flushHeaders()
-  const worker=active=fork(__dirname+'/camera.js',[],{silent:true})
+  const worker=active=fork(__dirname+'/camera.js',[],{silent:true,env:{...process.env,SIGNALPRESS_DEVICE:req.headers['x-device']||''}})
   worker.stdout.resume();worker.stderr.resume()
   const send=obj=>{if(!res.destroyed)res.write(JSON.stringify(obj)+'\n')}
   worker.on('message',send)
