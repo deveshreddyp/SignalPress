@@ -1,6 +1,6 @@
 # Signal Press
 
-A postcard studio and three-order print game operated with a single switch. Choose one of three scenes, inks and messages for 27 possible prints. Save a finished 1880 × 1416 PNG. This prototype has passed practice and synthetic tests. Live control still needs a physical webcam trial.
+A postcard studio and three-order print game operated with a single switch. Choose one of three scenes, inks and messages for 27 possible prints. Save a finished 1880 × 1416 PNG. [Watch the 28-second demo](SignalPress-Demo.mp4). An Android camera trial recorded changing tilt with no selection. A separate keyboard trial completed the first order. A full camera-controlled order remains unverified.
 
 [Watch the 36-second practice walkthrough](https://github.com/deveshreddyp/SignalPress/raw/refs/heads/main/practice.mp4) · [Download the source](https://github.com/deveshreddyp/SignalPress/archive/refs/heads/main.zip)
 
@@ -8,7 +8,7 @@ A postcard studio and three-order print game operated with a single switch. Choo
 
 ## Phone-only edition
 
-[Android source and recording guide](android/README.md) · Android 10+ on ARM64. This edition uses the native SmartSpectra SDK and front camera. The trial recorder exports a video and a results file to Downloads. Physical-device results are pending.
+[Android source and recording guide](android/README.md) · Android 10+ on ARM64. This edition uses the native SmartSpectra SDK and front camera. The trial recorder exports a video and a results file to Downloads. The first 15 seconds of the demo show the phone's SDK camera and changing roll angle. The second part shows the same app's practice mode driven by the Space key.
 
 ## Practice
 
