@@ -88,6 +88,20 @@ function lost(reason){
  if(!missing&&['holding','armed','returning'].includes(press.state)){cancels++;note('Stamp canceled · signal interrupted')}
  missing=true;syncRecord();phase='lost';press.clear();lastAngle=0;info=reason;cycle=0
 }
+// Describe the last accepted sample. Wall-clock time never advances a gesture.
+function tiltGuide(){
+ const n=Math.abs(lastAngle)
+ const neutral=press.threshold*.42
+ if(phase==='ready')return 'Tilt either way to '+press.threshold+'° · '+Math.ceil(Math.max(0,press.threshold-n))+'° to go'
+ if(phase==='holding'||phase==='returning'){
+  const duration=phase==='holding'?press.hold:180
+  const remaining=Math.max(0,duration-(press.last-press.at))
+  return (phase==='holding'?'Hold steady':'Stay centered')+' · '+Math.ceil(remaining/50)*50+' ms left'
+ }
+ if(phase==='armed')return 'Locked · return within '+(Math.floor(neutral*10)/10)+'° of center to stamp'
+ if(phase==='reset'&&n>=neutral)return 'Return to center · tap Recenter if your resting position changed'
+ return tips[phase]||tips.reset
+}
 function tick(t){
  const dt=t-lastTick;lastTick=t
  if(camera){
@@ -100,7 +114,7 @@ function tick(t){
  }
  const pct=cycle/+$('speed').value*100
  $('items').children[focusIndex].querySelector('i').style.width=pct+'%'
- const msg=paused?'Scan paused · resume when ready':missing?info:phase==='ready'?(camera?'Tilt either way to lock the highlighted choice':'Hold the switch, then release when armed'):(tips[phase]||tips.reset)
+ const msg=paused?'Scan paused · resume when ready':missing?info:camera?tiltGuide():phase==='ready'?'Hold the switch, then release when armed':(tips[phase]||tips.reset)
  if($('tip').textContent!==msg)$('tip').textContent=msg
  $('switch').classList.toggle('armed',phase==='armed')
  $('switch').textContent=camera?'Stop camera':phase==='armed'?'Release to stamp':holding?'Keep holding…':'Hold to stamp'
